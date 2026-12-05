@@ -20,11 +20,17 @@ export interface SpellCallbacks {
   onFoliageImpulse: (pos: THREE.Vector3, strength: number) => void;
 }
 
+export interface ThreatInfo {
+  kind: 'fire' | 'frost' | 'singularity' | 'tornado';
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  radius: number;
+}
+
 interface Projectile {
   kind: 'fire' | 'frost';
   owner: CasterTeam;
   mesh: THREE.Mesh;
-  light?: THREE.PointLight;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   radius: number;
@@ -65,6 +71,16 @@ interface CleaveSlashVfx {
   duration: number;
 }
 
+interface TelegraphedCleave {
+  owner: CasterTeam;
+  mesh: THREE.Mesh;
+  origin: THREE.Vector3;
+  normal: THREE.Vector3;
+  midDir: THREE.Vector3;
+  age: number;
+  delay: number;
+}
+
 interface SparkParticle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
@@ -81,12 +97,30 @@ export class SpellSystem {
   private singularities: ActiveSingularity[] = [];
   private tornadoes: ActiveTornado[] = [];
   private cleaveSlashes: CleaveSlashVfx[] = [];
+  private telegraphedCleaves: TelegraphedCleave[] = [];
   private particles: SparkParticle[] = [];
 
   public playerTimeSlowTimer = 0;
   public aiTimeSlowTimer = 0;
 
+  // Shared geometries & materials to prevent GC and shader recompilation spikes
   private sharedParticleGeo = new THREE.OctahedronGeometry(0.12, 0);
+  private sharedFireGeo = new THREE.SphereGeometry(1, 12, 10);
+  private sharedFrostGeo = (() => {
+    const g = new THREE.ConeGeometry(0.11, 0.52, 5);
+    g.rotateX(Math.PI / 2);
+    return g;
+  })();
+  private sharedRingSphereGeo = new THREE.SphereGeometry(0.6, 14, 10);
+  private sharedFireMat = new THREE.MeshBasicMaterial({ color: '#ff7a29' });
+  private sharedFireChargeMat = new THREE.MeshBasicMaterial({ color: '#ffbc42' });
+  private sharedFireHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ff4500',
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  private sharedFrostMat = new THREE.MeshBasicMaterial({ color: '#8ef0ff' });
 
   constructor(
     private readonly destructible: DestructibleWorld,
@@ -99,6 +133,7 @@ export class SpellSystem {
     for (const s of this.singularities) this.group.remove(s.group);
     for (const t of this.tornadoes) this.group.remove(t.group);
     for (const c of this.cleaveSlashes) this.group.remove(c.mesh);
+    for (const tc of this.telegraphedCleaves) this.group.remove(tc.mesh);
     for (const pt of this.particles) this.group.remove(pt.mesh);
 
     this.projectiles = [];
@@ -106,28 +141,49 @@ export class SpellSystem {
     this.singularities = [];
     this.tornadoes = [];
     this.cleaveSlashes = [];
+    this.telegraphedCleaves = [];
     this.particles = [];
     this.playerTimeSlowTimer = 0;
     this.aiTimeSlowTimer = 0;
   }
 
+  public getActiveThreatsFor(team: CasterTeam): ThreatInfo[] {
+    const out: ThreatInfo[] = [];
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (p.owner !== team) {
+        out.push({ kind: p.kind, pos: p.pos, vel: p.vel, radius: p.radius });
+      }
+    }
+    for (let i = 0; i < this.singularities.length; i++) {
+      const s = this.singularities[i];
+      if (s.owner !== team) {
+        out.push({ kind: 'singularity', pos: s.pos, vel: s.vel, radius: 7.5 });
+      }
+    }
+    for (let i = 0; i < this.tornadoes.length; i++) {
+      const t = this.tornadoes[i];
+      if (t.owner !== team) {
+        out.push({ kind: 'tornado', pos: t.pos, vel: t.dir, radius: 5.5 });
+      }
+    }
+    return out;
+  }
+
   public castFire(owner: CasterTeam, origin: THREE.Vector3, dir: THREE.Vector3, charge: number) {
     const power = 0.35 + charge * 0.95;
     const radius = 0.24 + charge * 0.42;
-    const geo = new THREE.SphereGeometry(radius, 14, 12);
-    const mat = new THREE.MeshBasicMaterial({ color: charge > 0.5 ? '#ffaa33' : '#ff6820' });
-    const mesh = new THREE.Mesh(geo, mat);
+
+    const mesh = new THREE.Mesh(
+      this.sharedFireGeo,
+      charge > 0.5 ? this.sharedFireChargeMat : this.sharedFireMat
+    );
+    mesh.scale.setScalar(radius);
     mesh.position.copy(origin);
 
-    // Outer glow shell
-    const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 1.45, 10, 10),
-      new THREE.MeshBasicMaterial({ color: '#ff4400', transparent: true, opacity: 0.36 })
-    );
+    const halo = new THREE.Mesh(this.sharedFireGeo, this.sharedFireHaloMat);
+    halo.scale.setScalar(1.48);
     mesh.add(halo);
-
-    const light = new THREE.PointLight('#ff6e24', 2.2 + charge * 2, 10);
-    mesh.add(light);
     this.group.add(mesh);
 
     const speed = 28 + charge * 10;
@@ -135,7 +191,6 @@ export class SpellSystem {
       kind: 'fire',
       owner,
       mesh,
-      light,
       pos: origin.clone(),
       vel: dir.clone().normalize().multiplyScalar(speed),
       radius,
@@ -161,10 +216,7 @@ export class SpellSystem {
       )
       .normalize();
 
-    const geo = new THREE.ConeGeometry(0.11, 0.52, 5);
-    geo.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: '#8ef0ff' });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.sharedFrostGeo, this.sharedFrostMat);
     mesh.position.copy(origin);
     mesh.lookAt(origin.clone().add(d));
     this.group.add(mesh);
@@ -196,9 +248,8 @@ export class SpellSystem {
     const power = 0.5 + charge * 0.8;
     const range = 14 + charge * 8;
 
-    // Visual wind rings flying forward
     for (let i = 0; i < 3; i++) {
-      const ringGeo = new THREE.TorusGeometry(0.9 + i * 0.55, 0.06, 6, 24);
+      const ringGeo = new THREE.TorusGeometry(0.9 + i * 0.55, 0.06, 6, 20);
       const ringMat = new THREE.MeshBasicMaterial({
         color: '#d9fff0',
         transparent: true,
@@ -211,7 +262,6 @@ export class SpellSystem {
       this.rings.push({ mesh, maxScale: 3.2 + charge * 1.8, age: i * 0.04, duration: 0.45 });
     }
 
-    // Push physics blocks in cone
     const tmp = new THREE.Vector3();
     for (const b of this.destructible.blocks) {
       tmp.set(b.body.position.x, b.body.position.y, b.body.position.z).sub(origin);
@@ -231,7 +281,6 @@ export class SpellSystem {
       }
     }
 
-    // Deflect opposing projectiles
     for (const p of this.projectiles) {
       if (p.pos.distanceTo(origin) < range * 0.85) {
         const toP = p.pos.clone().sub(origin).normalize();
@@ -242,7 +291,6 @@ export class SpellSystem {
       }
     }
 
-    // Push enemy target
     for (const t of targets) {
       if (t.team === owner) continue;
       const toT = t.position.clone().add(new THREE.Vector3(0, 1, 0)).sub(origin);
@@ -272,7 +320,7 @@ export class SpellSystem {
       const p = point.clone().addScaledVector(right, offset);
       const h = 3.8 + charge * 2.2 + (i === 1 ? 0.8 : 0);
       this.destructible.spawnGrowthPillar(p, h, 1.45);
-      this.spawnParticles(p.clone().add(new THREE.Vector3(0, 0.4, 0)), '#68e376', 10, 5.5);
+      this.spawnParticles(p.clone().add(new THREE.Vector3(0, 0.4, 0)), '#68e376', 8, 5.5);
     }
 
     this.callbacks.onFoliageImpulse(point, 1.8);
@@ -296,6 +344,18 @@ export class SpellSystem {
     this.callbacks.onSfx('explosion', 0.7 + charge * 0.6);
   }
 
+  public castExplosionAtPoint(
+    owner: CasterTeam,
+    center: THREE.Vector3,
+    charge: number,
+    targets: SpellTarget[]
+  ) {
+    const radius = 6.2 + charge * 4.5;
+    const force = 26 + charge * 30;
+    this.detonateAt(owner, center, radius, force, 22 + charge * 18, '#ffae38', targets);
+    this.callbacks.onSfx('explosion', 0.7 + charge * 0.5);
+  }
+
   private detonateAt(
     owner: CasterTeam,
     center: THREE.Vector3,
@@ -305,19 +365,18 @@ export class SpellSystem {
     color: string,
     targets: SpellTarget[]
   ) {
-    // Visual flash sphere & shock ring
-    const ringGeo = new THREE.SphereGeometry(0.6, 18, 14);
     const ringMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
       opacity: 0.78,
+      depthWrite: false,
     });
-    const sphere = new THREE.Mesh(ringGeo, ringMat);
+    const sphere = new THREE.Mesh(this.sharedRingSphereGeo, ringMat);
     sphere.position.copy(center);
     this.group.add(sphere);
     this.rings.push({ mesh: sphere, maxScale: radius * 1.55, age: 0, duration: 0.42 });
 
-    this.spawnParticles(center, color, 22, 11);
+    this.spawnParticles(center, color, 16, 11);
     this.destructible.applyRadialImpulse(center, radius, force, 0.55, 2.8);
     this.callbacks.onFoliageImpulse(center, 3.0);
     this.callbacks.onCameraShake(0.32);
@@ -342,15 +401,14 @@ export class SpellSystem {
   public castSingularity(owner: CasterTeam, origin: THREE.Vector3, dir: THREE.Vector3) {
     const group = new THREE.Group();
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.55, 18, 16),
+      new THREE.SphereGeometry(0.55, 14, 12),
       new THREE.MeshBasicMaterial({ color: '#090412' })
     );
     const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(0.95, 0.08, 8, 28),
+      new THREE.TorusGeometry(0.95, 0.08, 6, 22),
       new THREE.MeshBasicMaterial({ color: '#b46bff', transparent: true, opacity: 0.85 })
     );
-    const light = new THREE.PointLight('#9e4dff', 3, 14);
-    group.add(core, halo, light);
+    group.add(core, halo);
     group.position.copy(origin).addScaledVector(dir, 1.8);
     this.group.add(group);
 
@@ -358,7 +416,7 @@ export class SpellSystem {
       owner,
       group,
       pos: group.position.clone(),
-      vel: dir.clone().normalize().multiplyScalar(11),
+      vel: dir.clone().normalize().multiplyScalar(12),
       age: 0,
       duration: 4.0,
     });
@@ -374,10 +432,10 @@ export class SpellSystem {
     const startPos = origin.clone().addScaledVector(flatDir, 3.2);
     startPos.y = getTerrainHeight(startPos.x, startPos.z);
 
-    for (let i = 0; i < 8; i++) {
-      const r = 0.55 + i * 0.38;
+    for (let i = 0; i < 7; i++) {
+      const r = 0.55 + i * 0.4;
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(r, 0.08 + i * 0.015, 6, 20),
+        new THREE.TorusGeometry(r, 0.08 + i * 0.015, 5, 16),
         new THREE.MeshBasicMaterial({
           color: i % 2 === 0 ? '#d8eefc' : '#9cc7e3',
           transparent: true,
@@ -385,7 +443,7 @@ export class SpellSystem {
         })
       );
       ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.5 + i * 1.1;
+      ring.position.y = 0.5 + i * 1.15;
       group.add(ring);
     }
 
@@ -407,9 +465,42 @@ export class SpellSystem {
     if (owner === 'player') {
       this.playerTimeSlowTimer = 6.0;
     } else {
-      this.aiTimeSlowTimer = 4.5;
+      this.aiTimeSlowTimer = 3.2;
     }
     this.callbacks.onSfx('time', 1);
+  }
+
+  public telegraphAiCleave(origin: THREE.Vector3, targetPoint: THREE.Vector3) {
+    const midDir = targetPoint.clone().sub(origin).normalize();
+    const roll = (Math.random() - 0.5) * 1.4;
+    const up = new THREE.Vector3(Math.sin(roll), Math.cos(roll), 0).normalize();
+    const normal = new THREE.Vector3().crossVectors(midDir, up).normalize();
+    const cutTangent = new THREE.Vector3().crossVectors(midDir, normal).normalize();
+
+    const warnGeo = new THREE.PlaneGeometry(32, 0.14);
+    const warnMat = new THREE.MeshBasicMaterial({
+      color: '#ff96b8',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(warnGeo, warnMat);
+    mesh.position.copy(origin).addScaledVector(midDir, 15);
+    const basis = new THREE.Matrix4().makeBasis(cutTangent, normal, midDir);
+    mesh.quaternion.setFromRotationMatrix(basis);
+    this.group.add(mesh);
+
+    this.telegraphedCleaves.push({
+      owner: 'ai',
+      mesh,
+      origin: origin.clone(),
+      normal,
+      midDir,
+      age: 0,
+      delay: 0.48,
+    });
+    this.callbacks.onSfx('timestop', 0.7);
   }
 
   public castCleave(
@@ -419,7 +510,6 @@ export class SpellSystem {
     ndcEnd: THREE.Vector2,
     targets: SpellTarget[]
   ) {
-    // Convert two screen NDC points into a world-space cut plane through the camera
     const p1 = new THREE.Vector3(ndcStart.x, ndcStart.y, 0.5).unproject(camera);
     const p2 = new THREE.Vector3(ndcEnd.x, ndcEnd.y, 0.5).unproject(camera);
     const camPos = camera.position.clone();
@@ -433,19 +523,26 @@ export class SpellSystem {
     planeNormal.normalize();
 
     const midDir = v1.clone().add(v2).normalize();
-    const slashLength = 34;
+    this.executeCleaveCut(owner, camPos, planeNormal, midDir, targets);
+  }
 
-    // 3D glowing dimensional cut ribbon
-    const ribbonGeo = new THREE.PlaneGeometry(slashLength, 0.24);
+  private executeCleaveCut(
+    owner: CasterTeam,
+    origin: THREE.Vector3,
+    planeNormal: THREE.Vector3,
+    midDir: THREE.Vector3,
+    targets: SpellTarget[]
+  ) {
+    const slashLength = 34;
+    const ribbonGeo = new THREE.PlaneGeometry(slashLength, 0.28);
     const ribbonMat = new THREE.MeshBasicMaterial({
-      color: '#eef8ff',
+      color: owner === 'ai' ? '#ffdbe6' : '#eef8ff',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       side: THREE.DoubleSide,
     });
     const slashMesh = new THREE.Mesh(ribbonGeo, ribbonMat);
-    const centerPos = camPos.clone().addScaledVector(midDir, 15);
-    slashMesh.position.copy(centerPos);
+    slashMesh.position.copy(origin).addScaledVector(midDir, 15);
 
     const cutTangent = new THREE.Vector3().crossVectors(midDir, planeNormal).normalize();
     const basis = new THREE.Matrix4().makeBasis(cutTangent, planeNormal, midDir);
@@ -453,46 +550,51 @@ export class SpellSystem {
     this.group.add(slashMesh);
     this.cleaveSlashes.push({ mesh: slashMesh, age: 0, duration: 0.45 });
 
-    // Cleave destructible blocks!
-    this.destructible.cleaveByPlane(camPos, planeNormal, midDir, 44);
+    this.destructible.cleaveByPlane(origin, planeNormal, midDir, 44);
 
-    // Cleave opposing projectiles on the plane
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      const toP = p.pos.clone().sub(camPos);
+      const toP = p.pos.clone().sub(origin);
       if (toP.dot(midDir) > 0 && Math.abs(toP.dot(planeNormal)) < 1.8) {
-        this.spawnParticles(p.pos, '#e8f6ff', 8, 6);
+        this.spawnParticles(p.pos, '#e8f6ff', 6, 6);
         this.group.remove(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
 
-    // Check enemy targets near cut plane
     for (const t of targets) {
       if (t.team === owner) continue;
       const tPos = t.position.clone().add(new THREE.Vector3(0, 1.0, 0));
-      const toT = tPos.sub(camPos);
+      const toT = tPos.sub(origin);
       const fwd = toT.dot(midDir);
       if (fwd > 0.8 && fwd < 42 && Math.abs(toT.dot(planeNormal)) < 1.35) {
         const kb = planeNormal.clone().multiplyScalar(11).add(new THREE.Vector3(0, 6, 0));
-        t.onDamage(t.wardActive ? 14 : 34, kb);
+        t.onDamage(t.wardActive ? 12 : owner === 'ai' ? 24 : 34, kb);
       }
     }
 
-    this.callbacks.onCameraShake(0.28);
+    this.callbacks.onCameraShake(0.26);
     this.callbacks.onSfx('cleave', 1);
+  }
+
+  public hasLineOfSightObstacle(origin: THREE.Vector3, target: THREE.Vector3): boolean {
+    const dir = target.clone().sub(origin);
+    const dist = dir.length();
+    if (dist < 1) return false;
+    dir.divideScalar(dist);
+    const raycaster = new THREE.Raycaster(origin, dir, 0.6, dist - 0.6);
+    const hits = raycaster.intersectObjects(this.destructible.getBlockMeshes(), false);
+    return hits.length > 0;
   }
 
   private raycastWorld(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): THREE.Vector3 | null {
     const normalized = dir.clone().normalize();
     const raycaster = new THREE.Raycaster(origin, normalized, 0.5, maxDist);
-    const meshes = this.destructible.blocks.map((b) => b.mesh);
-    const hits = raycaster.intersectObjects(meshes, false);
-    let bestDist = hits.length > 0 ? hits[0].distance : maxDist;
-    let hitPoint = hits.length > 0 ? hits[0].point.clone() : null;
+    const hits = raycaster.intersectObjects(this.destructible.getBlockMeshes(), false);
+    const bestDist = hits.length > 0 ? hits[0].distance : maxDist;
+    const hitPoint = hits.length > 0 ? hits[0].point.clone() : null;
 
-    // March terrain intersection
-    const steps = 40;
+    const steps = 32;
     const stepLen = bestDist / steps;
     const probe = new THREE.Vector3();
     for (let i = 1; i <= steps; i++) {
@@ -509,7 +611,7 @@ export class SpellSystem {
 
   private spawnParticles(origin: THREE.Vector3, colorHex: string, count: number, speed: number) {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length > 160) break;
+      if (this.particles.length > 110) break;
       const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9 });
       const mesh = new THREE.Mesh(this.sharedParticleGeo, mat);
       mesh.position.copy(origin);
@@ -521,7 +623,7 @@ export class SpellSystem {
       )
         .normalize()
         .multiplyScalar(speed * (0.4 + Math.random() * 0.7));
-      this.particles.push({ mesh, vel, age: 0, duration: 0.35 + Math.random() * 0.35, gravity: 14 });
+      this.particles.push({ mesh, vel, age: 0, duration: 0.32 + Math.random() * 0.3, gravity: 14 });
     }
   }
 
@@ -531,6 +633,21 @@ export class SpellSystem {
 
     const wDt = dt * worldTimeScale;
 
+    // 0. Telegraphed AI Cleaves
+    for (let i = this.telegraphedCleaves.length - 1; i >= 0; i--) {
+      const tc = this.telegraphedCleaves[i];
+      tc.age += wDt;
+      const mat = tc.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.4 + Math.sin(tc.age * 30) * 0.35;
+      if (tc.age >= tc.delay) {
+        this.group.remove(tc.mesh);
+        tc.mesh.geometry.dispose();
+        mat.dispose();
+        this.telegraphedCleaves.splice(i, 1);
+        this.executeCleaveCut(tc.owner, tc.origin, tc.normal, tc.midDir, targets);
+      }
+    }
+
     // 1. Projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
@@ -539,8 +656,8 @@ export class SpellSystem {
       p.life -= pDt;
 
       if (p.kind === 'fire') {
-        p.vel.y -= 2.8 * pDt; // slight arc
-        if (Math.random() < 0.55) {
+        p.vel.y -= 2.8 * pDt;
+        if (Math.random() < 0.35) {
           this.spawnParticles(p.pos, '#ff8024', 1, 2.5);
         }
       }
@@ -550,16 +667,15 @@ export class SpellSystem {
 
       let collided = p.life <= 0;
 
-      // Ground collision
       const gy = getTerrainHeight(p.pos.x, p.pos.z);
       if (p.pos.y <= gy + p.radius * 0.4) {
         p.pos.y = gy;
         collided = true;
       }
 
-      // Block collision
       if (!collided) {
-        for (const b of this.destructible.blocks) {
+        for (let bi = 0; bi < this.destructible.blocks.length; bi++) {
+          const b = this.destructible.blocks[bi];
           const bp = b.body.position;
           const reach = b.halfExtents.length() + p.radius;
           if (
@@ -573,20 +689,18 @@ export class SpellSystem {
         }
       }
 
-      // Target collision & Ward deflection
       if (!collided) {
         for (const t of targets) {
           if (t.team === p.owner) continue;
           const center = t.position.clone().add(new THREE.Vector3(0, 1.05, 0));
           const dist = p.pos.distanceTo(center);
-          if (dist < 0.88 + p.radius) {
+          if (dist < 0.92 + p.radius) {
             const incomingDir = p.vel.clone().normalize();
             const facingDot = incomingDir.dot(t.forward);
-            if (t.wardActive && facingDot < -0.15) {
-              // Deflect off Ward!
-              p.vel.reflect(t.forward).multiplyScalar(1.08);
+            if (t.wardActive && facingDot < -0.1) {
+              p.vel.reflect(t.forward).multiplyScalar(1.12);
               p.owner = t.team;
-              this.spawnParticles(p.pos, '#9ee8ff', 10, 6);
+              this.spawnParticles(p.pos, '#9ee8ff', 8, 6);
               this.callbacks.onSfx('ward', 1);
             } else {
               if (p.kind === 'frost') {
@@ -604,7 +718,7 @@ export class SpellSystem {
           this.detonateAt(p.owner, p.pos, 3.6 + p.power * 2.5, p.force, p.damage, '#ff6e24', targets);
         } else {
           this.destructible.freezeInRadius(p.pos, 2.4, 5.5);
-          this.spawnParticles(p.pos, '#8ef0ff', 7, 4.5);
+          this.spawnParticles(p.pos, '#8ef0ff', 5, 4.5);
         }
         this.group.remove(p.mesh);
         this.projectiles.splice(i, 1);
@@ -628,7 +742,6 @@ export class SpellSystem {
 
       this.destructible.applyPullOrSwirl(s.pos, 15, 34, 16, 6, wDt);
 
-      // Pull projectiles and enemy wizards
       for (const p of this.projectiles) {
         const toS = s.pos.clone().sub(p.pos);
         const d = toS.length();
@@ -695,7 +808,7 @@ export class SpellSystem {
       mat.opacity = (1 - t) * 0.72;
       if (t >= 1) {
         this.group.remove(r.mesh);
-        r.mesh.geometry.dispose();
+        if (r.mesh.geometry !== this.sharedRingSphereGeo) r.mesh.geometry.dispose();
         mat.dispose();
         this.rings.splice(i, 1);
       }

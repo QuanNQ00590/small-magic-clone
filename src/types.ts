@@ -1,6 +1,7 @@
-export type GameMode = 'sandbox' | 'duel';
+export type GameMode = 'duel' | 'sandbox';
+export type BotDifficulty = 'easy' | 'hard' | 'nightmare';
 export type ViewMode = 'first' | 'third';
-export type QualityMode = 'high' | 'medium';
+export type QualityMode = 'low' | 'medium' | 'high';
 export type ScreenState = 'title' | 'playing' | 'paused' | 'controls' | 'settings';
 
 export type SpellId =
@@ -112,6 +113,7 @@ export interface GameSettings {
   sound: boolean;
   music: boolean;
   view: ViewMode;
+  difficulty: BotDifficulty;
   sensitivity: 'low' | 'normal' | 'high';
   quality: QualityMode;
 }

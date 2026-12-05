@@ -9,21 +9,44 @@ export interface PhysicsBlock {
   body: CANNON.Body;
   halfExtents: THREE.Vector3;
   kind: BlockKind;
-  baseColor: THREE.Color;
+  baseMaterial: THREE.Material;
   frozenTimer: number;
   igniteTimer: number;
   splitDepth: number;
 }
+
+const STONE_SHADES = ['#959086', '#8b867c', '#a19b90'];
 
 export class DestructibleWorld {
   public readonly world: CANNON.World;
   public readonly group: THREE.Group;
   public blocks: PhysicsBlock[] = [];
 
+  private cachedMeshes: THREE.Mesh[] = [];
+  private meshesDirty = true;
   private nextId = 1;
   private stoneMatDefault: CANNON.Material;
   private groundBody: CANNON.Body;
   private growthAnimations: Array<{ block: PhysicsBlock; targetY: number; progress: number }> = [];
+
+  // Shared materials to avoid WebGL program/state thrashing
+  private sharedStoneMats: THREE.MeshLambertMaterial[];
+  private sharedWoodMat: THREE.MeshLambertMaterial;
+  private sharedRoofMat: THREE.MeshLambertMaterial;
+  private sharedGrowthMat: THREE.MeshLambertMaterial;
+  private sharedFrozenMat: THREE.MeshLambertMaterial;
+  private sharedIgniteMat: THREE.MeshLambertMaterial;
+
+  // Reusable scratch objects for zero-GC per-frame collision/impulse loops
+  private _invQuat = new THREE.Quaternion();
+  private _quat = new THREE.Quaternion();
+  private _localPos = new THREE.Vector3();
+  private _closest = new THREE.Vector3();
+  private _diff = new THREE.Vector3();
+  private _worldPush = new THREE.Vector3();
+  private _tmpA = new THREE.Vector3();
+  private _tmpB = new THREE.Vector3();
+  private _tmpC = new THREE.Vector3();
 
   constructor() {
     this.world = new CANNON.World({
@@ -31,7 +54,7 @@ export class DestructibleWorld {
     });
     this.world.allowSleep = true;
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
-    (this.world.solver as CANNON.GSSolver).iterations = 7;
+    (this.world.solver as CANNON.GSSolver).iterations = 5;
 
     this.stoneMatDefault = new CANNON.Material('stone');
     const groundMat = new CANNON.Material('ground');
@@ -57,8 +80,33 @@ export class DestructibleWorld {
     this.groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.world.addBody(this.groundBody);
 
+    this.sharedStoneMats = STONE_SHADES.map(
+      (hex) => new THREE.MeshLambertMaterial({ color: hex })
+    );
+    this.sharedWoodMat = new THREE.MeshLambertMaterial({ color: '#7c5536' });
+    this.sharedRoofMat = new THREE.MeshLambertMaterial({ color: '#754032' });
+    this.sharedGrowthMat = new THREE.MeshLambertMaterial({ color: '#568d52' });
+    this.sharedFrozenMat = new THREE.MeshLambertMaterial({
+      color: '#93efff',
+      emissive: '#1e6e8f',
+      emissiveIntensity: 0.45,
+    });
+    this.sharedIgniteMat = new THREE.MeshLambertMaterial({
+      color: '#c97848',
+      emissive: '#ff4800',
+      emissiveIntensity: 0.48,
+    });
+
     this.group = new THREE.Group();
     this.rebuild();
+  }
+
+  public getBlockMeshes(): THREE.Mesh[] {
+    if (this.meshesDirty) {
+      this.cachedMeshes = this.blocks.map((b) => b.mesh);
+      this.meshesDirty = false;
+    }
+    return this.cachedMeshes;
   }
 
   public rebuild() {
@@ -66,9 +114,10 @@ export class DestructibleWorld {
       this.world.removeBody(b.body);
       this.group.remove(b.mesh);
       b.mesh.geometry.dispose();
-      (b.mesh.material as THREE.Material).dispose();
     }
     this.blocks = [];
+    this.cachedMeshes = [];
+    this.meshesDirty = true;
     this.growthAnimations = [];
 
     this.buildStoneArchway(0, -1.5);
@@ -90,25 +139,10 @@ export class DestructibleWorld {
     const half = size.clone().multiplyScalar(0.5);
     const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
 
-    let colorHex = '#9b968c';
-    if (kind === 'stone') {
-      const shade = 0.88 + ((this.nextId * 13) % 24) * 0.01;
-      colorHex = new THREE.Color('#979288').multiplyScalar(shade).getStyle();
-    } else if (kind === 'wood') {
-      colorHex = '#7c5536';
-    } else if (kind === 'roof') {
-      colorHex = '#754032';
-    } else if (kind === 'growth') {
-      colorHex = '#568d52';
-    }
-
-    const baseColor = new THREE.Color(colorHex);
-    const mat = new THREE.MeshStandardMaterial({
-      color: baseColor.clone(),
-      roughness: kind === 'wood' ? 0.86 : 0.92,
-      metalness: 0.04,
-      flatShading: true,
-    });
+    let mat: THREE.Material = this.sharedStoneMats[this.nextId % this.sharedStoneMats.length];
+    if (kind === 'wood') mat = this.sharedWoodMat;
+    else if (kind === 'roof') mat = this.sharedRoofMat;
+    else if (kind === 'growth') mat = this.sharedGrowthMat;
 
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = true;
@@ -143,17 +177,17 @@ export class DestructibleWorld {
       body,
       halfExtents: half,
       kind,
-      baseColor,
+      baseMaterial: mat,
       frozenTimer: 0,
       igniteTimer: 0,
       splitDepth,
     };
     this.blocks.push(block);
+    this.meshesDirty = true;
     return block;
   }
 
   private buildStoneArchway(cx: number, cz: number) {
-    // Two tall stone pillars flanking the central dirt path + lintel bridge
     const pillarOffsets = [-3.6, 3.6];
     for (const ox of pillarOffsets) {
       for (let y = 0; y < 4; y++) {
@@ -164,7 +198,6 @@ export class DestructibleWorld {
         );
       }
     }
-    // Arch top lintels
     this.createBlock(new THREE.Vector3(cx - 2.1, 4.45, cz), new THREE.Vector3(2.8, 0.88, 1.2), 'stone');
     this.createBlock(new THREE.Vector3(cx + 2.1, 4.45, cz), new THREE.Vector3(2.8, 0.88, 1.2), 'stone');
     this.createBlock(new THREE.Vector3(cx, 5.25, cz), new THREE.Vector3(2.2, 0.72, 1.1), 'stone');
@@ -195,9 +228,7 @@ export class DestructibleWorld {
     for (let l = 0; l < levels; l++) {
       const y = 0.5 + l * 1.02;
       const rot = l % 2 === 0 ? 0 : Math.PI / 4;
-      const sides = 4;
-      for (let s = 0; s < sides; s++) {
-        // Leave ground doorway on +X side
+      for (let s = 0; s < 4; s++) {
         if (l <= 1 && s === 0) continue;
         const angle = rot + (s * Math.PI) / 2;
         const bx = cx + Math.cos(angle) * r;
@@ -210,7 +241,6 @@ export class DestructibleWorld {
         );
       }
     }
-    // Crenellations
     for (let s = 0; s < 4; s++) {
       const angle = (s * Math.PI) / 2 + Math.PI / 4;
       this.createBlock(
@@ -225,7 +255,6 @@ export class DestructibleWorld {
   private buildHamletCottage(cx: number, cz: number) {
     const w = 3.6;
     const d = 3.2;
-    // Back wall (-Z)
     for (let x = -1; x <= 1; x++) {
       for (let y = 0; y < 3; y++) {
         this.createBlock(
@@ -235,7 +264,6 @@ export class DestructibleWorld {
         );
       }
     }
-    // Side walls
     for (const sx of [-w * 0.5, w * 0.5]) {
       for (let z = -1; z <= 1; z++) {
         for (let y = 0; y < 3; y++) {
@@ -247,7 +275,6 @@ export class DestructibleWorld {
         }
       }
     }
-    // Front wall with doorway
     for (const sx of [-1.25, 1.25]) {
       for (let y = 0; y < 3; y++) {
         this.createBlock(
@@ -259,7 +286,6 @@ export class DestructibleWorld {
     }
     this.createBlock(new THREE.Vector3(cx, 2.4, cz + d * 0.5), new THREE.Vector3(1.3, 0.92, 0.72), 'wood');
 
-    // Roof planks
     for (const rz of [-1.05, 0, 1.05]) {
       this.createBlock(new THREE.Vector3(cx - 1.1, 3.35, cz + rz), new THREE.Vector3(2.4, 0.48, 1.05), 'roof');
       this.createBlock(new THREE.Vector3(cx + 1.1, 3.35, cz + rz), new THREE.Vector3(2.4, 0.48, 1.05), 'roof');
@@ -291,10 +317,9 @@ export class DestructibleWorld {
   public step(dt: number, timeScale: number) {
     const scaledDt = dt * timeScale;
     if (scaledDt > 0.0001) {
-      this.world.step(1 / 60, scaledDt, 3);
+      this.world.step(1 / 60, scaledDt, 2);
     }
 
-    // Animate rising Growth pillars
     for (let i = this.growthAnimations.length - 1; i >= 0; i--) {
       const anim = this.growthAnimations[i];
       anim.progress = Math.min(1, anim.progress + dt * 4.5);
@@ -309,34 +334,31 @@ export class DestructibleWorld {
       }
     }
 
-    // Sync meshes and visual status tints
-    for (const b of this.blocks) {
-      b.mesh.position.set(b.body.position.x, b.body.position.y, b.body.position.z);
-      b.mesh.quaternion.set(
-        b.body.quaternion.x,
-        b.body.quaternion.y,
-        b.body.quaternion.z,
-        b.body.quaternion.w
-      );
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
+      // Skip transform sync for sleeping bodies unless status timer is ticking
+      if (b.body.sleepState !== CANNON.Body.SLEEPING) {
+        b.mesh.position.set(b.body.position.x, b.body.position.y, b.body.position.z);
+        b.mesh.quaternion.set(
+          b.body.quaternion.x,
+          b.body.quaternion.y,
+          b.body.quaternion.z,
+          b.body.quaternion.w
+        );
+      }
 
-      const mat = b.mesh.material as THREE.MeshStandardMaterial;
       if (b.frozenTimer > 0) {
         b.frozenTimer = Math.max(0, b.frozenTimer - scaledDt);
-        mat.color.copy(b.baseColor).lerp(new THREE.Color('#8beeff'), 0.65);
-        mat.emissive.set('#1f6e8c');
-        mat.emissiveIntensity = 0.35;
-        mat.roughness = 0.2;
+        if (b.mesh.material !== this.sharedFrozenMat) {
+          b.mesh.material = this.sharedFrozenMat;
+        }
       } else if (b.igniteTimer > 0) {
         b.igniteTimer = Math.max(0, b.igniteTimer - scaledDt);
-        mat.color.copy(b.baseColor).lerp(new THREE.Color('#ff8c42'), 0.35);
-        mat.emissive.set('#ff4500');
-        mat.emissiveIntensity = 0.45 * Math.min(1, b.igniteTimer);
-        mat.roughness = 0.85;
-      } else {
-        mat.color.copy(b.baseColor);
-        mat.emissive.set('#000000');
-        mat.emissiveIntensity = 0;
-        mat.roughness = b.kind === 'wood' ? 0.86 : 0.92;
+        if (b.mesh.material !== this.sharedIgniteMat) {
+          b.mesh.material = this.sharedIgniteMat;
+        }
+      } else if (b.mesh.material !== b.baseMaterial) {
+        b.mesh.material = b.baseMaterial;
       }
     }
   }
@@ -348,14 +370,16 @@ export class DestructibleWorld {
     upwardBias = 0.45,
     igniteSeconds = 0
   ) {
-    const tmp = new THREE.Vector3();
-    for (const b of this.blocks) {
-      tmp.set(b.body.position.x, b.body.position.y, b.body.position.z);
-      const dist = tmp.distanceTo(origin);
-      if (dist > radius) continue;
+    const radiusSq = radius * radius;
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
+      this._tmpA.set(b.body.position.x, b.body.position.y, b.body.position.z);
+      const distSq = this._tmpA.distanceToSquared(origin);
+      if (distSq > radiusSq) continue;
 
+      const dist = Math.sqrt(distSq);
       const falloff = Math.pow(1 - dist / radius, 0.75);
-      const dir = tmp.sub(origin);
+      const dir = this._tmpB.copy(this._tmpA).sub(origin);
       if (dir.lengthSq() < 0.0001) dir.set(0, 1, 0);
       dir.normalize();
       dir.y = Math.max(dir.y, upwardBias);
@@ -391,39 +415,38 @@ export class DestructibleWorld {
     liftForce: number,
     dt: number
   ) {
-    const tmp = new THREE.Vector3();
-    const tangent = new THREE.Vector3();
-    for (const b of this.blocks) {
-      tmp.set(b.body.position.x, b.body.position.y, b.body.position.z);
-      const toCenter = origin.clone().sub(tmp);
-      const dist = toCenter.length();
-      if (dist > radius || dist < 0.25) continue;
+    const radiusSq = radius * radius;
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
+      this._tmpA.set(b.body.position.x, b.body.position.y, b.body.position.z);
+      const toCenter = this._tmpB.copy(origin).sub(this._tmpA);
+      const distSq = toCenter.lengthSq();
+      if (distSq > radiusSq || distSq < 0.0625) continue;
 
+      const dist = Math.sqrt(distSq);
       b.body.wakeUp();
       const falloff = 1 - dist / radius;
-      toCenter.normalize();
-      tangent.set(-toCenter.z, 0, toCenter.x).normalize();
+      toCenter.divideScalar(dist);
+      this._tmpC.set(-toCenter.z, 0, toCenter.x).normalize();
 
-      const fx = (toCenter.x * inwardForce + tangent.x * swirlForce) * falloff * b.body.mass * dt;
+      const fx = (toCenter.x * inwardForce + this._tmpC.x * swirlForce) * falloff * b.body.mass * dt;
       const fy = (toCenter.y * inwardForce + liftForce) * falloff * b.body.mass * dt;
-      const fz = (toCenter.z * inwardForce + tangent.z * swirlForce) * falloff * b.body.mass * dt;
+      const fz = (toCenter.z * inwardForce + this._tmpC.z * swirlForce) * falloff * b.body.mass * dt;
       b.body.applyImpulse(new CANNON.Vec3(fx, fy, fz));
     }
   }
 
   public freezeInRadius(origin: THREE.Vector3, radius: number, duration = 6) {
-    const tmp = new THREE.Vector3();
-    for (const b of this.blocks) {
-      tmp.set(b.body.position.x, b.body.position.y, b.body.position.z);
-      if (tmp.distanceTo(origin) <= radius) {
+    const rSq = radius * radius;
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
+      this._tmpA.set(b.body.position.x, b.body.position.y, b.body.position.z);
+      if (this._tmpA.distanceToSquared(origin) <= rSq) {
         b.frozenTimer = Math.max(b.frozenTimer, duration);
       }
     }
   }
 
-  /**
-   * Cleaves blocks intersecting a world-space cut plane within maxDist of ray/camera origin.
-   */
   public cleaveByPlane(
     planePoint: THREE.Vector3,
     planeNormal: THREE.Vector3,
@@ -456,8 +479,7 @@ export class DestructibleWorld {
         b.body.updateMassProperties();
       }
 
-      if (b.splitDepth < 1 && this.blocks.length < 300 && b.halfExtents.length() > 0.55) {
-        // Split block into 2 pieces along its longest axis
+      if (b.splitDepth < 1 && this.blocks.length < 240 && b.halfExtents.length() > 0.55) {
         const sx = b.halfExtents.x * 2;
         const sy = b.halfExtents.y * 2;
         const sz = b.halfExtents.z * 2;
@@ -469,7 +491,7 @@ export class DestructibleWorld {
           b.body.quaternion.w
         );
 
-        let splitAxis = new THREE.Vector3(1, 0, 0);
+        const splitAxis = new THREE.Vector3(1, 0, 0);
         const halfA = new THREE.Vector3(sx, sy, sz);
         let offsetDist = sx * 0.26;
         if (sy >= sx && sy >= sz) {
@@ -536,12 +558,9 @@ export class DestructibleWorld {
     this.world.removeBody(b.body);
     this.group.remove(b.mesh);
     b.mesh.geometry.dispose();
-    (b.mesh.material as THREE.Material).dispose();
+    this.meshesDirty = true;
   }
 
-  /**
-   * Resolves horizontal & vertical support against physics blocks for a character cylinder.
-   */
   public resolveCharacterCollision(
     pos: THREE.Vector3,
     vel: THREE.Vector3,
@@ -549,14 +568,11 @@ export class DestructibleWorld {
     height: number
   ): boolean {
     let groundedOnBlock = false;
-    const invQuat = new THREE.Quaternion();
-    const localPos = new THREE.Vector3();
-    const closest = new THREE.Vector3();
-    const worldPush = new THREE.Vector3();
+    const radiusSq = radius * radius;
 
-    for (const b of this.blocks) {
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
       const bp = b.body.position;
-      // Quick broadphase check
       const maxExt = b.halfExtents.length() + radius + 0.5;
       if (
         Math.abs(pos.x - bp.x) > maxExt ||
@@ -567,23 +583,27 @@ export class DestructibleWorld {
         continue;
       }
 
-      invQuat.set(b.body.quaternion.x, b.body.quaternion.y, b.body.quaternion.z, b.body.quaternion.w).invert();
-      // Check capsule center sample
+      this._quat.set(b.body.quaternion.x, b.body.quaternion.y, b.body.quaternion.z, b.body.quaternion.w);
+      this._invQuat.copy(this._quat).invert();
       const checkY = Math.min(Math.max(pos.y + radius, bp.y - b.halfExtents.y), pos.y + height - radius);
-      localPos.set(pos.x - bp.x, checkY - bp.y, pos.z - bp.z).applyQuaternion(invQuat);
+      this._localPos.set(pos.x - bp.x, checkY - bp.y, pos.z - bp.z).applyQuaternion(this._invQuat);
 
-      closest.set(
-        THREE.MathUtils.clamp(localPos.x, -b.halfExtents.x, b.halfExtents.x),
-        THREE.MathUtils.clamp(localPos.y, -b.halfExtents.y, b.halfExtents.y),
-        THREE.MathUtils.clamp(localPos.z, -b.halfExtents.z, b.halfExtents.z)
+      this._closest.set(
+        THREE.MathUtils.clamp(this._localPos.x, -b.halfExtents.x, b.halfExtents.x),
+        THREE.MathUtils.clamp(this._localPos.y, -b.halfExtents.y, b.halfExtents.y),
+        THREE.MathUtils.clamp(this._localPos.z, -b.halfExtents.z, b.halfExtents.z)
       );
 
-      const diff = localPos.clone().sub(closest);
-      const distSq = diff.lengthSq();
-      if (distSq < radius * radius) {
-        // Check if standing on top of block
+      this._diff.copy(this._localPos).sub(this._closest);
+      const distSq = this._diff.lengthSq();
+      if (distSq < radiusSq) {
         const topWorldY = bp.y + b.halfExtents.y;
-        if (pos.y >= topWorldY - 0.45 && vel.y <= 0.5 && Math.abs(localPos.x) <= b.halfExtents.x && Math.abs(localPos.z) <= b.halfExtents.z) {
+        if (
+          pos.y >= topWorldY - 0.45 &&
+          vel.y <= 0.5 &&
+          Math.abs(this._localPos.x) <= b.halfExtents.x &&
+          Math.abs(this._localPos.z) <= b.halfExtents.z
+        ) {
           pos.y = topWorldY;
           vel.y = 0;
           groundedOnBlock = true;
@@ -592,12 +612,12 @@ export class DestructibleWorld {
 
         const dist = Math.sqrt(distSq);
         if (dist > 0.0001) {
-          worldPush.copy(diff).normalize().multiplyScalar(radius - dist);
-          worldPush.applyQuaternion(invQuat.clone().invert());
-          pos.x += worldPush.x;
-          pos.z += worldPush.z;
-          if (worldPush.y > 0.05 && vel.y < 0) {
-            pos.y += worldPush.y;
+          this._worldPush.copy(this._diff).divideScalar(dist).multiplyScalar(radius - dist);
+          this._worldPush.applyQuaternion(this._quat);
+          pos.x += this._worldPush.x;
+          pos.z += this._worldPush.z;
+          if (this._worldPush.y > 0.05 && vel.y < 0) {
+            pos.y += this._worldPush.y;
             vel.y = 0;
             groundedOnBlock = true;
           }

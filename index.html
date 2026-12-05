@@ -32,15 +32,23 @@
           <div id="title-spell-icons" class="title-icon-strip"></div>
 
           <div class="menu-list" id="title-menu">
-            <button class="menu-item active" data-action="sandbox">
-              <span class="diamond">◆</span>
-              <span class="label">Enter the Meadow</span>
-              <span class="tag">Sandbox</span>
-            </button>
-            <button class="menu-item" data-action="duel">
+            <button class="menu-item active" data-action="duel">
               <span class="diamond">◆</span>
               <span class="label">Wizard Duel</span>
-              <span class="tag">vs AI · Best of 3</span>
+              <span class="tag">vs Bot · Best of 3</span>
+            </button>
+
+            <div class="difficulty-picker" id="title-difficulty-picker">
+              <span class="diff-label">Bot AI:</span>
+              <button class="diff-chip" data-diff="easy">Easy</button>
+              <button class="diff-chip active" data-diff="hard">Hard</button>
+              <button class="diff-chip nightmare" data-diff="nightmare">Nightmare</button>
+            </div>
+
+            <button class="menu-item" data-action="sandbox">
+              <span class="diamond">◆</span>
+              <span class="label">Meadow Sandbox</span>
+              <span class="tag">Free Cast</span>
             </button>
             <button class="menu-item" data-action="controls">
               <span class="diamond">◆</span>
@@ -52,7 +60,7 @@
             </button>
           </div>
 
-          <div class="title-prompt">CLICK AN OPTION OR PRESS ENTER TO BEGIN</div>
+          <div class="title-prompt">CLICK WIZARD DUEL OR PRESS ENTER TO BEGIN</div>
         </div>
 
         <div class="title-bottom-left">
@@ -75,7 +83,10 @@
             <div class="hp-track"><div id="player-hp-fill" class="hp-fill"></div></div>
             <div id="player-rounds" class="round-pips"></div>
           </div>
-          <div id="duel-round-label" class="duel-round-label">ROUND I</div>
+          <div class="duel-center-meta">
+            <div id="duel-round-label" class="duel-round-label">ROUND I</div>
+            <div id="duel-diff-label" class="duel-diff-label">HARD BOT</div>
+          </div>
           <div class="duel-fighter rival">
             <div class="fighter-label">THE RIVAL</div>
             <div class="hp-track"><div id="ai-hp-fill" class="hp-fill rival"></div></div>
@@ -88,7 +99,7 @@
           <button id="btn-reset-meadow" class="reset-badge" title="Reset the meadow (R)">
             <span class="keycap">R</span> RESET
           </button>
-          <div id="mode-pill" class="mode-pill">SANDBOX</div>
+          <div id="mode-pill" class="mode-pill">WIZARD DUEL</div>
         </div>
 
         <!-- Center crosshair + Click to play pill + Charge arc -->
@@ -132,7 +143,12 @@
             </button>
             <button class="menu-item" data-action="switch-mode">
               <span class="diamond">◆</span>
-              <span class="label" id="switch-mode-label">Switch to Wizard Duel</span>
+              <span class="label" id="switch-mode-label">Switch to Meadow Sandbox</span>
+            </button>
+            <button class="menu-item" data-action="cycle-difficulty">
+              <span class="diamond">◆</span>
+              <span class="label">Bot Difficulty</span>
+              <span class="setting-val" id="pause-val-difficulty">hard</span>
             </button>
             <button class="menu-item" data-action="reset">
               <span class="diamond">◆</span>
@@ -214,6 +230,11 @@
               <span class="label">View</span>
               <span class="setting-val" id="val-view">through his eyes</span>
             </button>
+            <button class="menu-item" data-setting="difficulty">
+              <span class="diamond">◆</span>
+              <span class="label">Bot AI</span>
+              <span class="setting-val" id="val-difficulty">hard</span>
+            </button>
             <button class="menu-item" data-setting="sensitivity">
               <span class="diamond">◆</span>
               <span class="label">Mouse look</span>
@@ -221,8 +242,8 @@
             </button>
             <button class="menu-item" data-setting="quality">
               <span class="diamond">◆</span>
-              <span class="label">Grass &amp; shadows</span>
-              <span class="setting-val" id="val-quality">high</span>
+              <span class="label">Graphics quality</span>
+              <span class="setting-val" id="val-quality">medium</span>
             </button>
             <button class="menu-item" data-action="back">
               <span class="diamond">◆</span>

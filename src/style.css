@@ -252,6 +252,55 @@ body,
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
 }
 
+.difficulty-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 8px 22px;
+}
+
+.diff-label {
+  font-family: var(--serif-display);
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(245, 236, 215, 0.72);
+  margin-right: 4px;
+}
+
+.diff-chip {
+  background: rgba(12, 18, 16, 0.62);
+  border: 1px solid rgba(231, 198, 117, 0.28);
+  color: rgba(245, 236, 215, 0.78);
+  font-family: var(--serif-display);
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.diff-chip:hover {
+  border-color: var(--gold);
+  color: #ffffff;
+}
+
+.diff-chip.active {
+  background: rgba(231, 198, 117, 0.22);
+  border-color: var(--gold);
+  color: #fff6de;
+  box-shadow: 0 0 10px rgba(231, 198, 117, 0.3);
+}
+
+.diff-chip.nightmare.active {
+  background: rgba(196, 54, 88, 0.34);
+  border-color: #ff6e8e;
+  color: #ffe8ee;
+  box-shadow: 0 0 12px rgba(255, 92, 128, 0.45);
+}
+
 /* Controls table */
 .controls-table {
   margin-top: 16px;
@@ -465,11 +514,26 @@ body,
   box-shadow: 0 0 6px rgba(231, 198, 117, 0.8);
 }
 
+.duel-center-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
 .duel-round-label {
   font-family: var(--serif-display);
   font-size: 0.78rem;
   letter-spacing: 0.2em;
   color: var(--gold);
+}
+
+.duel-diff-label {
+  font-family: var(--sans);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(245, 236, 215, 0.7);
 }
 
 /* Crosshair & Charge ring */

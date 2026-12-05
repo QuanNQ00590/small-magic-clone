@@ -88,7 +88,7 @@ export function createSkyDome(): { mesh: THREE.Mesh; sunDir: THREE.Vector3 } {
 
 export function createTerrainMesh(): THREE.Mesh {
   const size = 240;
-  const segs = 170;
+  const segs = 104;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
@@ -131,10 +131,8 @@ export function createTerrainMesh(): THREE.Mesh {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
 
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    roughness: 0.94,
-    metalness: 0.02,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -145,15 +143,12 @@ export function createTerrainMesh(): THREE.Mesh {
 export function createDistantMountains(): THREE.Group {
   const group = new THREE.Group();
   const count = 26;
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     color: '#6e89a6',
-    roughness: 1,
-    metalness: 0,
     flatShading: true,
   });
-  const snowMat = new THREE.MeshStandardMaterial({
+  const snowMat = new THREE.MeshLambertMaterial({
     color: '#b7cde0',
-    roughness: 0.95,
     flatShading: true,
   });
 
@@ -260,11 +255,11 @@ export function createWindmill(x: number, z: number): WindmillHandle {
 
 export function createMeadowTrees(): THREE.Group {
   const group = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b472b', roughness: 0.92 });
+  const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b472b' });
   const leafMats = [
-    new THREE.MeshStandardMaterial({ color: '#478238', roughness: 0.85, flatShading: true }),
-    new THREE.MeshStandardMaterial({ color: '#58973f', roughness: 0.85, flatShading: true }),
-    new THREE.MeshStandardMaterial({ color: '#396b34', roughness: 0.88, flatShading: true }),
+    new THREE.MeshLambertMaterial({ color: '#478238', flatShading: true }),
+    new THREE.MeshLambertMaterial({ color: '#58973f', flatShading: true }),
+    new THREE.MeshLambertMaterial({ color: '#396b34', flatShading: true }),
   ];
 
   // Deterministic placement ring around the clearing

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
-import { GameMode, GameSettings, SPELLS } from './types';
+import { BotDifficulty, GameMode, GameSettings, QualityMode, SPELLS } from './types';
 import {
   createDistantMountains,
   createMeadowTrees,
@@ -19,11 +19,30 @@ import { AudioEngine } from './audio/AudioEngine';
 import { UIManager } from './ui/UIManager';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+
+const settings: GameSettings = {
+  sound: true,
+  music: true,
+  view: 'first',
+  difficulty: 'hard',
+  sensitivity: 'normal',
+  quality: 'medium',
+};
+
+function applyRendererQuality(quality: QualityMode) {
+  const maxDpr = quality === 'low' ? 1 : quality === 'medium' ? 1.35 : 1.5;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+  renderer.shadowMap.enabled = quality !== 'low';
+}
+
+applyRendererQuality(settings.quality);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
 
@@ -37,21 +56,21 @@ scene.add(camera);
 const sky = createSkyDome();
 scene.add(sky.mesh);
 
-const hemiLight = new THREE.HemisphereLight('#c8e8ff', '#4b7a35', 0.9);
+const hemiLight = new THREE.HemisphereLight('#c8e8ff', '#4b7a35', 0.92);
 scene.add(hemiLight);
 
 const sunLight = new THREE.DirectionalLight('#fff1d0', 1.85);
 sunLight.position.copy(sky.sunDir).multiplyScalar(65);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 10;
-sunLight.shadow.camera.far = 160;
-const shadowBound = 36;
+sunLight.shadow.camera.far = 140;
+const shadowBound = 32;
 sunLight.shadow.camera.left = -shadowBound;
 sunLight.shadow.camera.right = shadowBound;
 sunLight.shadow.camera.top = shadowBound;
 sunLight.shadow.camera.bottom = -shadowBound;
-sunLight.shadow.bias = -0.0005;
+sunLight.shadow.bias = -0.0006;
 scene.add(sunLight);
 
 // Meadow World
@@ -60,14 +79,6 @@ scene.add(createDistantMountains());
 scene.add(createMeadowTrees());
 const windmill = createWindmill(24, -16);
 scene.add(windmill.group);
-
-const settings: GameSettings = {
-  sound: true,
-  music: true,
-  view: 'first',
-  sensitivity: 'normal',
-  quality: 'high',
-};
 
 const foliage = createFoliageSystem(settings.quality);
 scene.add(foliage.group);
@@ -83,7 +94,7 @@ scene.add(playerThirdRig.root);
 const fpStaff = createFirstPersonStaff();
 camera.add(fpStaff.group);
 
-const aiWizard = new AiWizard();
+const aiWizard = new AiWizard(settings.difficulty);
 scene.add(aiWizard.rig.root);
 
 // Audio
@@ -101,8 +112,8 @@ const spellSystem = new SpellSystem(destructible, {
 });
 scene.add(spellSystem.group);
 
-// Game State
-let gameMode: GameMode = 'sandbox';
+// Game State — default mode is Wizard Duel!
+let gameMode: GameMode = 'duel';
 let hasEnteredGame = false;
 let activeSpellIdx = 0;
 let isCharging = false;
@@ -125,6 +136,7 @@ let roundEnded = false;
 
 const ui = new UIManager({
   onStartMode: (mode) => startMode(mode),
+  onSetDifficulty: (diff) => setDifficulty(diff),
   onResume: () => resumeGame(),
   onSwitchMode: () => {
     const next: GameMode = gameMode === 'sandbox' ? 'duel' : 'sandbox';
@@ -148,6 +160,12 @@ const ui = new UIManager({
     audio.playSfx('ui');
   },
 });
+
+function setDifficulty(diff: BotDifficulty) {
+  settings.difficulty = diff;
+  aiWizard.setDifficulty(diff);
+  ui.syncSettings(settings);
+}
 
 function selectSpell(idx: number) {
   const clamped = ((idx % SPELLS.length) + SPELLS.length) % SPELLS.length;
@@ -193,6 +211,7 @@ function startMode(mode: GameMode) {
     duelRound = 1;
     playerWins = 0;
     aiWins = 0;
+    aiWizard.setDifficulty(settings.difficulty);
     aiWizard.rig.root.visible = true;
     ui.setScreen('playing');
     startDuelRound(true);
@@ -208,11 +227,17 @@ function startDuelRound(announce: boolean) {
   player.resetPosition(0, 17, 0);
   aiWizard.reset(0, -17);
   roundEnded = false;
-  roundFreezeTimer = 1.6;
-  ui.updateDuelHud(duelRound, player.hp, aiWizard.hp, playerWins, aiWins, 2);
+  roundFreezeTimer = 1.4;
+  ui.updateDuelHud(duelRound, player.hp, aiWizard.hp, playerWins, aiWins, settings.difficulty, 2);
   if (announce) {
     const roman = ['I', 'II', 'III', 'IV', 'V'][duelRound - 1] ?? String(duelRound);
-    ui.showDuelBanner(`ROUND ${roman}`, 'TAKE UP YOUR STAFF', 1800);
+    const sub =
+      settings.difficulty === 'nightmare'
+        ? 'NIGHTMARE ARCHMAGE AWAITS'
+        : settings.difficulty === 'hard'
+        ? 'TAKE UP YOUR STAFF'
+        : 'APPRENTICE DUEL';
+    ui.showDuelBanner(`ROUND ${roman}`, sub, 1650);
   }
 }
 
@@ -245,13 +270,20 @@ function toggleSetting(key: keyof GameSettings) {
     audio.setMusicEnabled(settings.music);
   } else if (key === 'view') {
     settings.view = settings.view === 'first' ? 'third' : 'first';
+  } else if (key === 'difficulty') {
+    const order: BotDifficulty[] = ['easy', 'hard', 'nightmare'];
+    const next = order[(order.indexOf(settings.difficulty) + 1) % order.length];
+    setDifficulty(next);
+    return;
   } else if (key === 'sensitivity') {
     settings.sensitivity =
       settings.sensitivity === 'low' ? 'normal' : settings.sensitivity === 'normal' ? 'high' : 'low';
     player.setSensitivity(settings.sensitivity);
   } else if (key === 'quality') {
-    settings.quality = settings.quality === 'high' ? 'medium' : 'high';
-    renderer.shadowMap.enabled = settings.quality === 'high';
+    const order: QualityMode[] = ['low', 'medium', 'high'];
+    settings.quality = order[(order.indexOf(settings.quality) + 1) % order.length];
+    applyRendererQuality(settings.quality);
+    renderer.setSize(window.innerWidth, window.innerHeight);
     foliage.rebuild(settings.quality);
   }
   ui.syncSettings(settings);
@@ -259,9 +291,7 @@ function toggleSetting(key: keyof GameSettings) {
 
 function requestPointerLock() {
   if (document.pointerLockElement !== canvas && typeof canvas.requestPointerLock === 'function') {
-    Promise.resolve(canvas.requestPointerLock()).catch(() => {
-      // Ignore browser gesture or document state rejections
-    });
+    Promise.resolve(canvas.requestPointerLock()).catch(() => {});
   }
 }
 
@@ -275,6 +305,7 @@ function exitPointerLock() {
 fpStaff.setSpellColor(SPELLS[0].colorHex);
 playerThirdRig.setSpellColor(SPELLS[0].colorHex);
 ui.setActiveSpell(0);
+ui.setMode('duel');
 ui.syncSettings(settings);
 
 // Input Listeners
@@ -362,7 +393,6 @@ canvas.addEventListener('mousedown', (e) => {
   if (ui.getScreen() !== 'playing') return;
   audio.unlock();
 
-  // Right mouse button: Cancel Cleave or activate Ward
   if (e.button === 2) {
     if (isCleaving) {
       isCleaving = false;
@@ -377,7 +407,6 @@ canvas.addEventListener('mousedown', (e) => {
 
   if (e.button !== 0) return;
 
-  // If pointer is not locked and not starting cleave, lock first (except slot 9 can also start cleave!)
   const spell = SPELLS[activeSpellIdx];
   if (spell.id === 'cleave') {
     if (!isCleaving) {
@@ -431,11 +460,9 @@ window.addEventListener('mouseup', (e) => {
     isCleaving = false;
     ui.setCleaveMode(false);
 
-    // Convert screen coords to NDC (-1..1)
     let endX = cleaveEnd.x;
     let endY = cleaveEnd.y;
     if (cleaveStart.distanceTo(cleaveEnd) < 20) {
-      // Quick tap defaults to a crisp horizontal cleave across crosshair
       cleaveStart.set(window.innerWidth * 0.25, window.innerHeight * 0.5);
       endX = window.innerWidth * 0.75;
       endY = window.innerHeight * 0.5;
@@ -469,7 +496,6 @@ function getCastOrigin(): THREE.Vector3 {
   if (settings.view === 'first') {
     const out = new THREE.Vector3();
     fpStaff.getTipWorldPosition(out);
-    // Offset slightly forward along camera look so close targets hit reliably
     return out.addScaledVector(player.getForwardVector(), 0.35);
   }
   return player.getEyePosition().addScaledVector(player.getForwardVector(), 0.75);
@@ -562,7 +588,6 @@ function animate(now: number) {
   const screen = ui.getScreen();
   const timeStopped = isCleaving;
 
-  // Sky tint for Cleave time-stop
   const skyUniforms = (sky.mesh.material as THREE.ShaderMaterial).uniforms;
   skyUniforms.uTimeTint.value = THREE.MathUtils.lerp(skyUniforms.uTimeTint.value, timeStopped ? 1 : 0, 0.2);
 
@@ -572,7 +597,6 @@ function animate(now: number) {
     foliage.update(rawDt, elapsed);
     destructible.step(rawDt, 1);
 
-    // Frame the two wizards facing each other along the meadow path
     playerThirdRig.root.visible = true;
     playerThirdRig.root.position.set(0, getTerrainHeight(0, 7.5), 7.5);
     playerThirdRig.root.rotation.y = 0;
@@ -593,7 +617,6 @@ function animate(now: number) {
     return;
   }
 
-  // In-game or paused/submenus over game
   const playing = screen === 'playing';
   const worldTimeScale = timeStopped
     ? 0
@@ -602,13 +625,12 @@ function animate(now: number) {
     : 1.0;
 
   if (playing && !timeStopped) {
-    const playerDt = rawDt * (spellSystem.aiTimeSlowTimer > 0 ? 0.35 : 1.0);
+    const playerDt = rawDt * (spellSystem.aiTimeSlowTimer > 0 ? 0.55 : 1.0);
     elapsed += rawDt * worldTimeScale;
 
     windmill.update(rawDt * worldTimeScale);
     foliage.update(rawDt * worldTimeScale, elapsed);
 
-    // Charge & continuous frost channel
     if (isCharging) {
       const spell = SPELLS[activeSpellIdx];
       if (spell.id === 'frost') {
@@ -637,7 +659,6 @@ function animate(now: number) {
     const targets = getTargets();
     spellSystem.update(rawDt, worldTimeScale, targets);
 
-    // Duel AI & Round logic
     if (gameMode === 'duel') {
       roundFreezeTimer = Math.max(0, roundFreezeTimer - rawDt);
       const aiDt = rawDt * worldTimeScale;
@@ -645,20 +666,37 @@ function animate(now: number) {
         aiDt,
         elapsed,
         player.position,
+        player.velocity,
         destructible,
         spellSystem,
         targets,
         roundFreezeTimer <= 0 && !roundEnded
       );
 
-      ui.updateDuelHud(duelRound, player.hp, aiWizard.hp, playerWins, aiWins, 2);
+      ui.updateDuelHud(
+        duelRound,
+        player.hp,
+        aiWizard.hp,
+        playerWins,
+        aiWins,
+        settings.difficulty,
+        2
+      );
 
       if (!roundEnded && (aiWizard.hp <= 0 || player.hp <= 0)) {
         roundEnded = true;
         const playerWonRound = aiWizard.hp <= 0;
         if (playerWonRound) playerWins++;
         else aiWins++;
-        ui.updateDuelHud(duelRound, player.hp, aiWizard.hp, playerWins, aiWins, 2);
+        ui.updateDuelHud(
+          duelRound,
+          player.hp,
+          aiWizard.hp,
+          playerWins,
+          aiWins,
+          settings.difficulty,
+          2
+        );
 
         if (playerWins >= 2 || aiWins >= 2) {
           const wonMatch = playerWins >= 2;
@@ -692,13 +730,12 @@ function animate(now: number) {
     }
 
     ui.updateScreenEffects(
-      spellSystem.playerTimeSlowTimer > 0,
+      spellSystem.playerTimeSlowTimer > 0 || spellSystem.aiTimeSlowTimer > 0,
       player.frostSlowTimer,
       damageFlash
     );
   }
 
-  // View sync (First vs Third person)
   const isFirst = settings.view === 'first';
   fpStaff.group.visible = isFirst && screen === 'playing';
   playerThirdRig.root.visible = !isFirst;

@@ -57,8 +57,8 @@ export function createFoliageSystem(initialQuality: QualityMode): FoliageSystem 
     }
 
     const rand = seededRand(4207);
-    const grassCount = quality === 'high' ? 12000 : 5200;
-    const flowerCount = quality === 'high' ? 950 : 420;
+    const grassCount = quality === 'high' ? 5600 : quality === 'medium' ? 2800 : 600;
+    const flowerCount = quality === 'high' ? 420 : quality === 'medium' ? 220 : 80;
 
     // 1. Swaying Grass
     const bladeGeo = createGrassBladeGeo();
@@ -139,7 +139,7 @@ export function createFoliageSystem(initialQuality: QualityMode): FoliageSystem 
     group.add(grassMesh);
 
     // 2. Wildflowers (red poppies, blue cornflowers, white daisies)
-    const flowerGeo = new THREE.DodecahedronGeometry(0.09, 0);
+    const flowerGeo = new THREE.OctahedronGeometry(0.085, 0);
     flowerGeo.scale(1.2, 0.55, 1.2);
     const flowerMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
     flowerMat.onBeforeCompile = (shader) => {
@@ -191,7 +191,7 @@ export function createFoliageSystem(initialQuality: QualityMode): FoliageSystem 
     group.add(flowerMesh);
 
     // 3. Floating sunlit magic motes
-    const moteCount = 160;
+    const moteCount = quality === 'low' ? 45 : 95;
     const moteGeo = new THREE.BufferGeometry();
     const motePos = new Float32Array(moteCount * 3);
     moteBasePositions = new Float32Array(moteCount * 3);

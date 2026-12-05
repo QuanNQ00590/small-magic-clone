@@ -1,8 +1,9 @@
-import { GameMode, GameSettings, ScreenState, SPELLS } from '../types';
+import { BotDifficulty, GameMode, GameSettings, ScreenState, SPELLS } from '../types';
 import { getSpellIconSvg } from './SpellIcons';
 
 export interface UIActions {
   onStartMode: (mode: GameMode) => void;
+  onSetDifficulty: (diff: BotDifficulty) => void;
   onResume: () => void;
   onSwitchMode: () => void;
   onResetMeadow: () => void;
@@ -38,6 +39,8 @@ export class UIManager {
   private playerRounds = document.getElementById('player-rounds')!;
   private aiRounds = document.getElementById('ai-rounds')!;
   private duelRoundLabel = document.getElementById('duel-round-label')!;
+  private duelDiffLabel = document.getElementById('duel-diff-label')!;
+
   private cleaveCanvas = document.getElementById('cleave-canvas') as HTMLCanvasElement;
 
   private slotEls: HTMLElement[] = [];
@@ -45,6 +48,18 @@ export class UIManager {
   private returnToScreen: 'title' | 'paused' = 'title';
   private controlsVisible = true;
   private bannerTimeout: number | null = null;
+
+  // Dirty-check cache to prevent 60Hz DOM thrashing
+  private lastPlayerHp = -1;
+  private lastAiHp = -1;
+  private lastRound = -1;
+  private lastPlayerWins = -1;
+  private lastAiWins = -1;
+  private lastDiffLabel = '';
+  private lastTimeSlowed = false;
+  private lastFrostHit = false;
+  private lastDamageHit = false;
+  private lastChargePct = -1;
 
   constructor(private readonly actions: UIActions) {
     this.buildSpellIcons();
@@ -85,6 +100,12 @@ export class UIManager {
   private wireMenus() {
     const titleMenu = document.getElementById('title-menu')!;
     titleMenu.addEventListener('click', (e) => {
+      const diffChip = (e.target as HTMLElement).closest<HTMLButtonElement>('.diff-chip');
+      if (diffChip && diffChip.dataset.diff) {
+        this.actions.onNavigateSfx();
+        this.actions.onSetDifficulty(diffChip.dataset.diff as BotDifficulty);
+        return;
+      }
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.menu-item');
       if (!btn) return;
       this.triggerTitleAction(btn.dataset.action!);
@@ -120,7 +141,6 @@ export class UIManager {
       this.actions.onResetMeadow();
     });
 
-    // Hover moves active diamond cursor
     document.querySelectorAll('.menu-list').forEach((list) => {
       list.addEventListener('mouseover', (e) => {
         const btn = (e.target as HTMLElement).closest('.menu-item');
@@ -150,6 +170,7 @@ export class UIManager {
     this.actions.onNavigateSfx();
     if (action === 'resume') this.actions.onResume();
     else if (action === 'switch-mode') this.actions.onSwitchMode();
+    else if (action === 'cycle-difficulty') this.actions.onToggleSetting('difficulty');
     else if (action === 'reset') this.actions.onResetMeadow();
     else if (action === 'controls') {
       this.returnToScreen = 'paused';
@@ -179,6 +200,17 @@ export class UIManager {
     const items = Array.from(list.querySelectorAll<HTMLButtonElement>('.menu-item'));
     let idx = items.findIndex((el) => el.classList.contains('active'));
     if (idx < 0) idx = 0;
+
+    if (this.currentScreen === 'title' && (code === 'ArrowLeft' || code === 'ArrowRight')) {
+      const order: BotDifficulty[] = ['easy', 'hard', 'nightmare'];
+      const activeChip = document.querySelector<HTMLButtonElement>('#title-difficulty-picker .diff-chip.active');
+      const cur = (activeChip?.dataset.diff as BotDifficulty) || 'hard';
+      const curIdx = order.indexOf(cur);
+      const nextIdx = (curIdx + (code === 'ArrowRight' ? 1 : -1) + order.length) % order.length;
+      this.actions.onNavigateSfx();
+      this.actions.onSetDifficulty(order[nextIdx]);
+      return true;
+    }
 
     if (code === 'ArrowDown' || code === 'KeyS') {
       items[idx]?.classList.remove('active');
@@ -229,7 +261,11 @@ export class UIManager {
     this.modePill.textContent = mode === 'sandbox' ? 'SANDBOX' : 'WIZARD DUEL';
     this.duelHud.classList.toggle('hidden', mode !== 'duel');
     this.switchModeLabel.textContent =
-      mode === 'sandbox' ? 'Switch to Wizard Duel' : 'Switch to Sandbox';
+      mode === 'sandbox' ? 'Switch to Wizard Duel' : 'Switch to Meadow Sandbox';
+    // Reset cached duel HUD state so next frame renders fresh
+    this.lastRound = -1;
+    this.lastPlayerHp = -1;
+    this.lastAiHp = -1;
   }
 
   public setActiveSpell(slotIndex: number) {
@@ -240,12 +276,16 @@ export class UIManager {
   }
 
   public setChargeRatio(ratio: number) {
-    if (ratio <= 0.02) {
+    const pct = Math.round(Math.min(1, ratio) * 100);
+    if (pct === this.lastChargePct) return;
+    this.lastChargePct = pct;
+
+    if (pct <= 2) {
       this.chargeRing.classList.remove('active');
       this.chargeRingFill.style.strokeDashoffset = '113.1';
     } else {
       this.chargeRing.classList.add('active');
-      const offset = 113.1 * (1 - Math.min(1, ratio));
+      const offset = 113.1 * (1 - pct / 100);
       this.chargeRingFill.style.strokeDashoffset = String(offset);
     }
   }
@@ -278,7 +318,6 @@ export class UIManager {
     ctx.lineTo(x2, y2);
     ctx.stroke();
 
-    // Endpoints
     ctx.fillStyle = '#e7c675';
     ctx.beginPath();
     ctx.arc(x1, y1, 5, 0, Math.PI * 2);
@@ -293,9 +332,20 @@ export class UIManager {
   }
 
   public updateScreenEffects(timeSlowed: boolean, frostTimer: number, damageFlash: number) {
-    this.screenFx.classList.toggle('time-slow', timeSlowed);
-    this.screenFx.classList.toggle('frost-hit', frostTimer > 0.1);
-    this.screenFx.classList.toggle('damage-hit', damageFlash > 0.05);
+    const frostOn = frostTimer > 0.1;
+    const dmgOn = damageFlash > 0.05;
+    if (timeSlowed !== this.lastTimeSlowed) {
+      this.lastTimeSlowed = timeSlowed;
+      this.screenFx.classList.toggle('time-slow', timeSlowed);
+    }
+    if (frostOn !== this.lastFrostHit) {
+      this.lastFrostHit = frostOn;
+      this.screenFx.classList.toggle('frost-hit', frostOn);
+    }
+    if (dmgOn !== this.lastDamageHit) {
+      this.lastDamageHit = dmgOn;
+      this.screenFx.classList.toggle('damage-hit', dmgOn);
+    }
   }
 
   public toggleControlsLine() {
@@ -308,8 +358,14 @@ export class UIManager {
     document.getElementById('val-music')!.textContent = settings.music ? 'on' : 'off';
     document.getElementById('val-view')!.textContent =
       settings.view === 'first' ? 'through his eyes' : 'from behind him';
+    document.getElementById('val-difficulty')!.textContent = settings.difficulty;
+    document.getElementById('pause-val-difficulty')!.textContent = settings.difficulty;
     document.getElementById('val-sensitivity')!.textContent = settings.sensitivity;
     document.getElementById('val-quality')!.textContent = settings.quality;
+
+    document.querySelectorAll<HTMLButtonElement>('#title-difficulty-picker .diff-chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.diff === settings.difficulty);
+    });
   }
 
   public updateDuelHud(
@@ -318,22 +374,46 @@ export class UIManager {
     aiHp: number,
     playerWins: number,
     aiWins: number,
+    difficulty: BotDifficulty,
     winsNeeded = 2
   ) {
-    this.duelRoundLabel.textContent = `ROUND ${ROMAN[Math.min(roundNumber - 1, ROMAN.length - 1)]}`;
-    this.playerHpFill.style.width = `${Math.max(0, playerHp)}%`;
-    this.aiHpFill.style.width = `${Math.max(0, aiHp)}%`;
+    const pHp = Math.round(Math.max(0, playerHp) * 2) / 2;
+    const aHp = Math.round(Math.max(0, aiHp) * 2) / 2;
 
-    this.playerRounds.innerHTML = '';
-    this.aiRounds.innerHTML = '';
-    for (let i = 0; i < winsNeeded; i++) {
-      const pPip = document.createElement('span');
-      pPip.className = 'round-pip' + (i < playerWins ? ' won' : '');
-      this.playerRounds.appendChild(pPip);
+    if (pHp !== this.lastPlayerHp) {
+      this.lastPlayerHp = pHp;
+      this.playerHpFill.style.width = `${pHp}%`;
+    }
+    if (aHp !== this.lastAiHp) {
+      this.lastAiHp = aHp;
+      this.aiHpFill.style.width = `${aHp}%`;
+    }
 
-      const aPip = document.createElement('span');
-      aPip.className = 'round-pip' + (i < aiWins ? ' won' : '');
-      this.aiRounds.appendChild(aPip);
+    if (roundNumber !== this.lastRound) {
+      this.lastRound = roundNumber;
+      this.duelRoundLabel.textContent = `ROUND ${ROMAN[Math.min(roundNumber - 1, ROMAN.length - 1)]}`;
+    }
+
+    const diffLabel = `${difficulty.toUpperCase()} BOT`;
+    if (diffLabel !== this.lastDiffLabel) {
+      this.lastDiffLabel = diffLabel;
+      this.duelDiffLabel.textContent = diffLabel;
+    }
+
+    if (playerWins !== this.lastPlayerWins || aiWins !== this.lastAiWins) {
+      this.lastPlayerWins = playerWins;
+      this.lastAiWins = aiWins;
+      this.playerRounds.innerHTML = '';
+      this.aiRounds.innerHTML = '';
+      for (let i = 0; i < winsNeeded; i++) {
+        const pPip = document.createElement('span');
+        pPip.className = 'round-pip' + (i < playerWins ? ' won' : '');
+        this.playerRounds.appendChild(pPip);
+
+        const aPip = document.createElement('span');
+        aPip.className = 'round-pip' + (i < aiWins ? ' won' : '');
+        this.aiRounds.appendChild(aPip);
+      }
     }
   }
 
