@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Small Magic — A Meadow, and Eight Spells</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2314221d' stroke='%23e7c675' stroke-width='2'/%3E%3Cpolygon points='16,5 22,16 16,27 10,16' fill='%23e7c675'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <canvas id="cleave-canvas"></canvas>
+
+      <!-- Time / Frost / Damage screen tint -->
+      <div id="screen-fx"></div>
+
+      <!-- Title Screen -->
+      <div id="title-screen" class="overlay-screen">
+        <div class="title-top-left">
+          <h1 class="brand-title">SMALL MAGIC</h1>
+          <p class="brand-subtitle">a meadow, and eight spells</p>
+          <div id="title-spell-icons" class="title-icon-strip"></div>
+
+          <div class="menu-list" id="title-menu">
+            <button class="menu-item active" data-action="sandbox">
+              <span class="diamond">◆</span>
+              <span class="label">Enter the Meadow</span>
+              <span class="tag">Sandbox</span>
+            </button>
+            <button class="menu-item" data-action="duel">
+              <span class="diamond">◆</span>
+              <span class="label">Wizard Duel</span>
+              <span class="tag">vs AI · Best of 3</span>
+            </button>
+            <button class="menu-item" data-action="controls">
+              <span class="diamond">◆</span>
+              <span class="label">Controls</span>
+            </button>
+            <button class="menu-item" data-action="settings">
+              <span class="diamond">◆</span>
+              <span class="label">Settings</span>
+            </button>
+          </div>
+
+          <div class="title-prompt">CLICK AN OPTION OR PRESS ENTER TO BEGIN</div>
+        </div>
+
+        <div class="title-bottom-left">
+          <span class="nav-hint">Arrows move · Enter chooses · 1–9 spells · V view</span>
+        </div>
+      </div>
+
+      <!-- Active Gameplay HUD -->
+      <div id="hud" class="hidden">
+        <!-- Top-left 9-slot spell bar -->
+        <div class="hud-top-left">
+          <div id="spell-bar" class="spell-bar"></div>
+          <div id="active-spell-name" class="active-spell-name">FIRE</div>
+        </div>
+
+        <!-- Top-center Duel scoreboard (only visible in Duel mode) -->
+        <div id="duel-hud" class="duel-hud hidden">
+          <div class="duel-fighter player">
+            <div class="fighter-label">YOU</div>
+            <div class="hp-track"><div id="player-hp-fill" class="hp-fill"></div></div>
+            <div id="player-rounds" class="round-pips"></div>
+          </div>
+          <div id="duel-round-label" class="duel-round-label">ROUND I</div>
+          <div class="duel-fighter rival">
+            <div class="fighter-label">THE RIVAL</div>
+            <div class="hp-track"><div id="ai-hp-fill" class="hp-fill rival"></div></div>
+            <div id="ai-rounds" class="round-pips"></div>
+          </div>
+        </div>
+
+        <!-- Top-right reset & mode badge -->
+        <div class="hud-top-right">
+          <button id="btn-reset-meadow" class="reset-badge" title="Reset the meadow (R)">
+            <span class="keycap">R</span> RESET
+          </button>
+          <div id="mode-pill" class="mode-pill">SANDBOX</div>
+        </div>
+
+        <!-- Center crosshair + Click to play pill + Charge arc -->
+        <div id="crosshair" class="crosshair">
+          <div class="crosshair-dot"></div>
+          <svg class="charge-ring" viewBox="0 0 44 44">
+            <circle class="charge-ring-bg" cx="22" cy="22" r="18" />
+            <circle id="charge-ring-fill" class="charge-ring-fill" cx="22" cy="22" r="18" />
+          </svg>
+        </div>
+
+        <div id="click-to-play" class="click-to-play hidden">CLICK TO PLAY</div>
+        <div id="cleave-hint" class="cleave-hint hidden">
+          DRAG TO DRAW THE CUT · RELEASE TO CLEAVE · RIGHT BUTTON TO CANCEL
+        </div>
+
+        <!-- Duel round announcement banner -->
+        <div id="duel-banner" class="duel-banner hidden">
+          <div id="duel-banner-title" class="duel-banner-title">ROUND I</div>
+          <div id="duel-banner-sub" class="duel-banner-sub">TAKE UP YOUR STAFF</div>
+        </div>
+
+        <!-- Bottom controls bar -->
+        <div id="controls-bar" class="controls-bar">
+          <div>WASD MOVE · SHIFT DASHES, HOLD TO SPRINT · SPACE JUMP · LEFT BUTTON CASTS, HOLD FOR MORE · RIGHT BUTTON WARD</div>
+          <div>1 TO 9 OR THE WHEEL CHANGES SPELL · V CHANGES THE VIEW · R RESETS · P PAUSES · H HIDES THIS</div>
+        </div>
+      </div>
+
+      <!-- Pause Menu -->
+      <div id="pause-screen" class="overlay-screen frosted hidden">
+        <div class="panel-top-left">
+          <h2 class="brand-title sm">SMALL MAGIC</h2>
+          <p class="brand-subtitle">a meadow, and eight spells</p>
+          <div class="section-kicker">PAUSED</div>
+
+          <div class="menu-list" id="pause-menu">
+            <button class="menu-item active" data-action="resume">
+              <span class="diamond">◆</span>
+              <span class="label">Resume</span>
+            </button>
+            <button class="menu-item" data-action="switch-mode">
+              <span class="diamond">◆</span>
+              <span class="label" id="switch-mode-label">Switch to Wizard Duel</span>
+            </button>
+            <button class="menu-item" data-action="reset">
+              <span class="diamond">◆</span>
+              <span class="label">Reset the Meadow</span>
+            </button>
+            <button class="menu-item" data-action="controls">
+              <span class="diamond">◆</span>
+              <span class="label">Controls</span>
+            </button>
+            <button class="menu-item" data-action="settings">
+              <span class="diamond">◆</span>
+              <span class="label">Settings</span>
+            </button>
+            <button class="menu-item" data-action="title">
+              <span class="diamond">◆</span>
+              <span class="label">Leave to the title</span>
+            </button>
+          </div>
+        </div>
+        <div class="title-bottom-left">
+          <span class="nav-hint">Arrows move · Enter chooses · Esc goes back</span>
+        </div>
+      </div>
+
+      <!-- Controls Screen -->
+      <div id="controls-screen" class="overlay-screen frosted hidden">
+        <div class="panel-top-left wide">
+          <h2 class="brand-title sm">SMALL MAGIC</h2>
+          <p class="brand-subtitle">a meadow, and eight spells</p>
+          <div class="section-kicker">CONTROLS</div>
+
+          <div class="controls-table">
+            <div class="ctrl-row"><span class="ctrl-key">W A S D</span><span class="ctrl-desc">Move</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">Shift</span><span class="ctrl-desc">Dash; upward with Space. Held on, sprint</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">Space</span><span class="ctrl-desc">Jump (press again in mid-air to double jump)</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">Left button</span><span class="ctrl-desc">Cast; hold for more</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">Right button</span><span class="ctrl-desc">Ward shield (blocks spells) / Cancel Cleave</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">1 to 9, or the wheel</span><span class="ctrl-desc">Change spell</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">9: click, then drag</span><span class="ctrl-desc">Cleave: time stops; draw the line, let go to cut</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">R</span><span class="ctrl-desc">Reset the meadow</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">V</span><span class="ctrl-desc">Change the view</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">P or Esc</span><span class="ctrl-desc">Pause</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">M</span><span class="ctrl-desc">Sound on or off</span></div>
+            <div class="ctrl-row"><span class="ctrl-key">H</span><span class="ctrl-desc">Hide the line of controls</span></div>
+          </div>
+
+          <div class="menu-list compact" id="controls-menu">
+            <button class="menu-item active" data-action="back">
+              <span class="diamond">◆</span>
+              <span class="label">Back</span>
+            </button>
+          </div>
+        </div>
+        <div class="title-bottom-left">
+          <span class="nav-hint">Enter or Esc goes back</span>
+        </div>
+      </div>
+
+      <!-- Settings Screen -->
+      <div id="settings-screen" class="overlay-screen frosted hidden">
+        <div class="panel-top-left wide">
+          <h2 class="brand-title sm">SMALL MAGIC</h2>
+          <p class="brand-subtitle">a meadow, and eight spells</p>
+          <div class="section-kicker">SETTINGS</div>
+
+          <div class="menu-list" id="settings-menu">
+            <button class="menu-item active" data-setting="sound">
+              <span class="diamond">◆</span>
+              <span class="label">Sound</span>
+              <span class="setting-val" id="val-sound">on</span>
+            </button>
+            <button class="menu-item" data-setting="music">
+              <span class="diamond">◆</span>
+              <span class="label">Music</span>
+              <span class="setting-val" id="val-music">on</span>
+            </button>
+            <button class="menu-item" data-setting="view">
+              <span class="diamond">◆</span>
+              <span class="label">View</span>
+              <span class="setting-val" id="val-view">through his eyes</span>
+            </button>
+            <button class="menu-item" data-setting="sensitivity">
+              <span class="diamond">◆</span>
+              <span class="label">Mouse look</span>
+              <span class="setting-val" id="val-sensitivity">normal</span>
+            </button>
+            <button class="menu-item" data-setting="quality">
+              <span class="diamond">◆</span>
+              <span class="label">Grass &amp; shadows</span>
+              <span class="setting-val" id="val-quality">high</span>
+            </button>
+            <button class="menu-item" data-action="back">
+              <span class="diamond">◆</span>
+              <span class="label">Back</span>
+            </button>
+          </div>
+        </div>
+        <div class="title-bottom-left">
+          <span class="nav-hint">Arrows move · Enter changes · Esc goes back</span>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
